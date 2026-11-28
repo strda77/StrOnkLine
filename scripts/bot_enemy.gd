@@ -279,7 +279,7 @@ func _physics_process(delta: float) -> void:
         query.collision_mask = 1
 
         var result := space_state.intersect_ray(query)
-        var can_see_player := (
+        var can_see_player: bool = (
             not result.is_empty()
             and result.get("collider") == player
         )
