@@ -488,6 +488,7 @@ func _on_player_defeated() -> void:
 func _on_retry_pressed() -> void:
     get_tree().reload_current_scene()
 
+
 func _on_bot_defeated() -> void:
     bot_kills += 1
 
@@ -503,9 +504,9 @@ func _on_bot_defeated() -> void:
     if is_instance_valid(bot_enemy):
         bot_enemy.queue_free()
 
-       await get_tree().create_timer(3.0).timeout
+    await get_tree().create_timer(3.0).timeout
 
     if not is_inside_tree() or match_ended:
-       return
+        return
 
     create_bot_enemy()
