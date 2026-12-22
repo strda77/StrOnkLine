@@ -1,10 +1,12 @@
 extends CharacterBody3D
-## Bot StrOnkLine v0.3.0: bertarung dalam tim (Team Death Match) atau
+## Bot StrOnkLine v0.3.1: bertarung dalam tim (Team Death Match) atau
 ## bebas (Death Match). Mencari musuh terdekat (pemain atau bot lawan),
 ## menembak dari jarak menengah, memukul dari dekat, menghindar rintangan,
 ## dan hidup lagi (respawn) setelah kalah. Godot 4.4.
 
 signal enemy_defeated(bot: CharacterBody3D)
+
+const SOLDIER_VISUAL := preload("res://scripts/soldier_visual.gd")
 
 const GRAVITY := 18.0
 const DETECTION_RANGE := 55.0
@@ -43,8 +45,7 @@ var escape_timer := 0.0
 var escape_direction := Vector3.ZERO
 var recovery_cooldown := 0.0
 
-var body_mesh: MeshInstance3D
-var body_material: StandardMaterial3D
+var visual: Node3D  # SoldierVisual: prajurit berartikulasi teranimasi
 var health_label: Label3D
 var tracer: MeshInstance3D
 var tracer_timer := 0.0
@@ -71,8 +72,8 @@ func setup(p_name: String, p_team: int, hp: int, speed: float, melee: int, shot:
 	shot_damage = shot
 	shot_interval = interval
 	accuracy = acc
-	if is_instance_valid(body_material):
-		body_material.albedo_color = TEAM_COLORS[clampi(team, 0, 2)]
+	if is_instance_valid(visual):
+		visual.set_team_color(TEAM_COLORS[clampi(team, 0, 2)])
 	_refresh_label()
 
 
@@ -93,41 +94,12 @@ func _build_body() -> void:
 	collision_shape.position.y = 0.9
 	add_child(collision_shape)
 
-	body_mesh = MeshInstance3D.new()
-	var mesh := CapsuleMesh.new()
-	mesh.radius = 0.4
-	mesh.height = 1.8
-	body_mesh.mesh = mesh
-	body_mesh.position.y = 0.9
-	body_material = StandardMaterial3D.new()
-	body_material.albedo_color = TEAM_COLORS[clampi(team, 0, 2)]
-	body_material.roughness = 0.85
-	body_mesh.material_override = body_material
-	add_child(body_mesh)
-
-	# Rompi gelap + senjata sederhana supaya siluetnya seperti prajurit.
-	var vest := MeshInstance3D.new()
-	var vest_mesh := BoxMesh.new()
-	vest_mesh.size = Vector3(0.62, 0.7, 0.5)
-	vest.mesh = vest_mesh
-	vest.position.y = 1.15
-	var vest_material := StandardMaterial3D.new()
-	vest_material.albedo_color = Color(0.13, 0.15, 0.13)
-	vest.material_override = vest_material
-	add_child(vest)
-
-	var gun := MeshInstance3D.new()
-	var gun_mesh := BoxMesh.new()
-	gun_mesh.size = Vector3(0.09, 0.11, 0.68)
-	gun.mesh = gun_mesh
-	gun.position = Vector3(0.42, 1.22, -0.38)
-	var gun_material := StandardMaterial3D.new()
-	gun_material.albedo_color = Color(0.10, 0.10, 0.10)
-	gun.material_override = gun_material
-	add_child(gun)
+	visual = SOLDIER_VISUAL.new()
+	add_child(visual)
+	visual.set_team_color(TEAM_COLORS[clampi(team, 0, 2)])
 
 	health_label = Label3D.new()
-	health_label.position.y = 2.15
+	health_label.position.y = 2.25
 	health_label.font_size = 36
 	health_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(health_label)
@@ -157,6 +129,8 @@ func take_damage(amount: int, attacker_name: String = "") -> void:
 	if attacker_name != "":
 		last_attacker = attacker_name
 	health = maxi(0, health - amount)
+	if health > 0 and is_instance_valid(visual):
+		visual.play_hit()
 	_refresh_label()
 	if health <= 0:
 		defeated = true
@@ -164,8 +138,9 @@ func take_damage(amount: int, attacker_name: String = "") -> void:
 		velocity = Vector3.ZERO
 		collision_layer = 0
 		collision_mask = 0
-		body_mesh.visible = false
 		tracer.visible = false
+		if is_instance_valid(visual):
+			visual.play_death()  # jatuh telentang, tetap terlihat sampai respawn
 		health_label.text = "%s ELIMINASI" % bot_name
 		if is_instance_valid(collision_shape):
 			collision_shape.set_deferred("disabled", true)
@@ -181,7 +156,8 @@ func revive(pos: Vector3) -> void:
 	velocity = Vector3.ZERO
 	collision_layer = 1
 	collision_mask = 1
-	body_mesh.visible = true
+	if is_instance_valid(visual):
+		visual.reset_pose()
 	if is_instance_valid(collision_shape):
 		collision_shape.set_deferred("disabled", false)
 	_refresh_label()
@@ -223,7 +199,9 @@ func _can_see(node: Node3D) -> bool:
 
 
 func _shoot_at(node: Node3D) -> void:
-	var from := global_position + Vector3(0.42, 1.22, 0)
+	if is_instance_valid(visual):
+		visual.play_shoot()
+	var from := global_position + global_transform.basis * Vector3(0.32, 1.38, -0.75)
 	var to := node.global_position + Vector3.UP * 1.1
 	var length := from.distance_to(to)
 	tracer.visible = true
@@ -284,6 +262,9 @@ func _recover(delta: float, direction: Vector3) -> Vector3:
 
 
 func _physics_process(delta: float) -> void:
+	if is_instance_valid(visual):
+		visual.moving_speed = Vector2(velocity.x, velocity.z).length()
+		visual.airborne = not is_on_floor()
 	if tracer_timer > 0.0:
 		tracer_timer -= delta
 		if tracer_timer <= 0.0:
@@ -304,6 +285,8 @@ func _physics_process(delta: float) -> void:
 		_acquire_target()
 
 	if not is_instance_valid(target):
+		if is_instance_valid(visual):
+			visual.aiming = false
 		# Tidak ada musuh terlihat: patroli ke titik acak arena.
 		wander_timer -= delta
 		if wander_timer <= 0.0 or global_position.distance_to(wander_target) < 2.0:
@@ -327,11 +310,15 @@ func _physics_process(delta: float) -> void:
 	var direction := to_target.normalized() if distance > 0.01 else Vector3.ZERO
 	_face(target.global_position)
 
+	if is_instance_valid(visual):
+		visual.aiming = distance <= SHOOT_RANGE and _can_see(target)
 	if distance <= MELEE_RANGE:
 		velocity.x = 0.0
 		velocity.z = 0.0
 		if attack_timer <= 0.0 and _can_see(target):
 			attack_timer = 1.0
+			if is_instance_valid(visual):
+				visual.play_melee()
 			if target.has_method("take_damage"):
 				target.take_damage(melee_damage, bot_name)
 	elif distance <= SHOOT_RANGE and _can_see(target):

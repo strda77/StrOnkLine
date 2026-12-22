@@ -168,6 +168,20 @@ func _part(parent: Node3D, pos: Vector3, size: Vector3, color: Color, accent: bo
 	parent.add_child(part)
 
 
+func _limb_part(pos: Vector3, size: Vector3, color: Color, rot: Vector3) -> void:
+	var part := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	part.mesh = mesh
+	part.position = pos
+	part.rotation_degrees = rot
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.85
+	part.material_override = material
+	weapon_root.add_child(part)
+
+
 func _build_viewmodel() -> void:
 	if is_instance_valid(weapon_root):
 		weapon_root.queue_free()
@@ -200,6 +214,13 @@ func _build_viewmodel() -> void:
 			_part(weapon_root, Vector3(0, 0.02, -0.62), Vector3(0.055, 0.055, 0.36), dark)
 			_part(weapon_root, Vector3(0, -0.06, -0.48), Vector3(0.075, 0.075, 0.20), dark, true)
 			_part(weapon_root, Vector3(0, -0.04, 0.18), Vector3(0.07, 0.10, 0.26), mid, true)
+	# Lengan pemain terlihat memegang senjata: lengan baju biru tim + sarung tangan.
+	var sleeve := Color(0.15, 0.40, 0.85)
+	var glove := Color(0.09, 0.09, 0.10)
+	_limb_part(Vector3(0.10, -0.30, 0.10), Vector3(0.09, 0.34, 0.09), sleeve, Vector3(38, 0, -18))  # lengan kanan
+	_limb_part(Vector3(0.015, -0.13, -0.02), Vector3(0.085, 0.10, 0.10), glove, Vector3(0, 0, 0))  # tangan kanan di gagang
+	_limb_part(Vector3(-0.16, -0.32, -0.22), Vector3(0.09, 0.38, 0.09), sleeve, Vector3(52, 0, 24))  # lengan kiri
+	_limb_part(Vector3(-0.02, -0.10, -0.38), Vector3(0.085, 0.09, 0.12), glove, Vector3(0, 0, 0))  # tangan kiri di pelindung laras
 	_apply_skin()
 	_place_viewmodel(0.0)
 
@@ -247,6 +268,9 @@ func _place_viewmodel(delta: float) -> void:
 	if is_on_floor() and velocity.length() > 0.5 and not aiming:
 		bob = Vector3(sin(bob_time) * 0.012, -absf(cos(bob_time)) * 0.014, 0)
 	target += bob + Vector3(0, viewmodel_kick * 0.35, viewmodel_kick)
+	if reloading:
+		target += Vector3(0.03, -0.07, 0.05)  # senjata turun saat reload
+	weapon_root.rotation_degrees.x = -22.0 if reloading else viewmodel_kick * 55.0
 	if delta > 0.0:
 		weapon_root.position = weapon_root.position.lerp(target, minf(1.0, delta * 14.0))
 	else:
