@@ -1,4 +1,4 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=3 format=3 uid="uid://stronkline_main"]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 
@@ -8,6 +8,9 @@ background_color = Color(0.31, 0.43, 0.53, 1)
 ambient_light_source = 3
 ambient_light_color = Color(0.65, 0.7, 0.76, 1)
 ambient_light_energy = 0.8
+fog_enabled = true
+fog_light_color = Color(0.55, 0.65, 0.72, 1)
+fog_density = 0.004
 
 [node name="StrOnkLineWorld" type="Node3D"]
 script = ExtResource("1_main")
@@ -17,6 +20,5 @@ environment = SubResource("Environment_main")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-48, -32, 0)
-light_energy = 1.2
+light_energy = 1.25
 shadow_enabled = true
-
