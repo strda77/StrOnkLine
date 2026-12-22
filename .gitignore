@@ -1,0 +1,24 @@
+# Godot 4
+.godot/
+*.import
+export.cfg
+*.tmp
+
+# Hasil ekspor / build
+build/
+*.apk
+*.aab
+*.exe
+*.x86_64
+*.pck
+
+# Kunci penandatanganan — JANGAN pernah commit
+*.keystore
+*.jks
+keystore.properties
+
+# Sistem operasi / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
