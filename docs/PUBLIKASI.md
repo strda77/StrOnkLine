@@ -4,12 +4,12 @@ Dokumen ini jujur soal apa yang sudah siap dan apa yang masih dibutuhkan
 supaya StrOnkLine benar-benar bisa diterbitkan dan dimainkan online.
 
 ## Sudah siap di repo
-- Game solo lengkap: menu, 5 gelombang bot, zona, loot, minimap, jeda,
-  layar juara/kalah (v0.2.0).
+- Game FPS offline lengkap: menu, Team Death Match 5v5 dan Death Match
+  melawan bot, 4 senjata + skin, loot, minimap, jeda, layar hasil (v0.3.0).
 - Multiplayer LAN satu Wi-Fi (host/gabung via IP, sinkron posisi).
 - Preset ekspor Android (armeabi-v7a + arm64-v8a), Windows, Linux.
 - CI GitHub Actions membangun APK debug tiap push ke `main` dan membuat
-  GitHub Release untuk tag `v*` (mis. `v0.2.0`).
+  GitHub Release untuk tag `v*` (mis. `v0.3.0`).
 - Ikon aplikasi `icon.svg`.
 
 ## Untuk rilis Android di Google Play — yang masih dibutuhkan
@@ -40,7 +40,7 @@ bertemu, perlu:
 2. **Matchmaking/lobi**: layanan kecil yang mempertemukan pemain ke
    server/ruang yang kosong, plus daftar ruang.
 3. **Sinkronisasi gameplay penuh**: saat ini baru posisi yang disinkronkan.
-   Damage, HP, loot, zona, dan eliminasi harus otoritatif di server
+   Damage, HP, loot, skor, dan eliminasi harus otoritatif di server
    (server yang memutuskan) supaya adil dan anti-cheat dasar.
 4. **Akun & penyimpanan**: login, nama pemain, statistik — butuh database
    dan kebijakan privasi yang sesuai.
