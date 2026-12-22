@@ -4,7 +4,7 @@
 Godot 4.4, untuk Android dan desktop. Semua aset, nama senjata, dan
 deskripsi orisinal Strada.
 
-> Status jujur: versi **0.3.0** ini adalah FPS offline melawan bot
+> Status jujur: versi **0.3.1** ini adalah FPS offline melawan bot
 > (Team Death Match & Death Match) plus multiplayer **LAN** (satu Wi-Fi).
 > Belum ada server online publik, matchmaking, atau akun pemain.
 > Jalur menuju online sungguhan dan Play Store ada di
@@ -55,7 +55,14 @@ Headshot memberi damage 2×. Membidik membuat tembakan lurus dan zoom;
 menembak dari pinggul menyebar. Damage berkurang pada jarak jauh
 (kecuali sniper).
 
-## Fitur 0.3.0
+## Fitur 0.3.1
+- **Karakter prajurit teranimasi sungguhan** (prosedural, orisinal):
+  bot berkepala helm+visor, rompi, lengan dan kaki berartikulasi,
+  senjata di tangan; animasi jalan/lari (ayunan lengan-kaki, tekukan
+  lutut), membidik, recoil saat menembak, pukulan jarak dekat,
+  tersentak kena tembak, jatuh saat mati, hidup lagi saat respawn.
+  Warna seragam biru/merah sesuai tim. Lengan pemain juga terlihat
+  memegang senjata di viewmodel (turun saat reload)
 - Kamera first-person + viewmodel senjata (goyang saat jalan, hentakan
   saat menembak), overlay teropong sniper
 - Team Death Match 5v5 bot tim + Death Match bebas, skor tim, timer,
@@ -85,7 +92,7 @@ git clone https://github.com/strda77/StrOnkLine.git
 Preset sudah disiapkan di `export_presets.cfg`:
 
 - **Android** — `build/StrOnkLine.apk`, paket `com.strada.stronkline`,
-  versi 0.3.0 (code 3), arsitektur armeabi-v7a + arm64-v8a (termasuk
+  versi 0.3.1 (code 4), arsitektur armeabi-v7a + arm64-v8a (termasuk
   HP 32-bit), izin internet/Wi-Fi/getar. APK dari CI ditandatangani
   keystore **debug** untuk pengujian; rilis Play Store butuh keystore
   rilis sendiri (lihat [docs/PUBLIKASI.md](docs/PUBLIKASI.md)).
