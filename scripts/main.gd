@@ -1,7 +1,8 @@
 extends Node3D
-## StrOnkLine — arena battle royale melawan bot (solo) + LAN bersama teman.
-## Menu utama, gelombang musuh, zona menyusut, loot, minimap, jeda,
-## dan layar kemenangan/kekalahan. Godot 4.4.
+## StrOnkLine v0.3.0 — FPS arena orisinal Strada (Godot 4.4).
+## Mode: Team Death Match 5v5 melawan bot tim, Death Match bebas,
+## dan LAN bersama teman (satu Wi-Fi). Semua aset/nama orisinal;
+## game lain hanya referensi kelas fitur, bukan salinan.
 
 const PLAYER_SCRIPT := preload("res://scripts/player.gd")
 const TARGET_SCRIPT := preload("res://scripts/training_target.gd")
@@ -9,47 +10,53 @@ const BOT_SCRIPT := preload("res://scripts/bot_enemy.gd")
 const PICKUP_SCRIPT := preload("res://scripts/pickup.gd")
 const NETWORK_SCRIPT := preload("res://scripts/network_manager.gd")
 
-const MAX_WAVE := 5
-const BOT_NAMES := ["Raka", "Dimas", "Sari", "Bimo", "Tara", "Joko", "Rina", "Agus", "Maya", "Fajar", "Lala", "Rudi"]
-const ZONE_START_RADIUS := 46.0
-const ZONE_END_RADIUS := 11.0
-const ZONE_SHRINK_SECONDS := 150.0
-const ZONE_DAMAGE_PER_SECOND := 3
+const BOT_NAMES := ["Raka", "Dimas", "Sari", "Bimo", "Tara", "Joko", "Rina", "Agus", "Maya", "Fajar", "Lala", "Rudi", "Eko", "Nina"]
+const TDM_TARGET := 30
+const DM_TARGET := 20
+const MATCH_SECONDS := 300.0
+const RESPAWN_SECONDS := 3.0
+const BLUE_SPAWNS := [Vector3(-12, 0.1, 40), Vector3(-6, 0.1, 42), Vector3(0, 0.1, 40), Vector3(6, 0.1, 42), Vector3(12, 0.1, 40)]
+const RED_SPAWNS := [Vector3(-12, 0.1, -40), Vector3(-6, 0.1, -42), Vector3(0, 0.1, -40), Vector3(6, 0.1, -42), Vector3(12, 0.1, -40)]
 
 enum State { MENU, PLAYING, PAUSED, ENDED }
+enum Mode { TDM, DM, LAN }
 
 var state: State = State.MENU
+var mode: Mode = Mode.TDM
 var player: CharacterBody3D
 var network: Node
 var bots: Array = []
 var pickups: Array = []
-var wave := 0
-var kills := 0
+var score_blue := 0
+var score_red := 0
+var player_kills := 0
+var player_deaths := 0
 var match_seconds := 0.0
-var zone_radius := ZONE_START_RADIUS
-var zone_ring: MeshInstance3D
-var zone_tick := 0.0
 var pickup_timer := 6.0
-var lan_mode := false
+var respawn_countdown := 0.0
+var feed_lines: Array = []
 
 var hud_layer: CanvasLayer
 var menu_layer: CanvasLayer
 var pause_layer: CanvasLayer
 var end_layer: CanvasLayer
 var status_label: Label
+var score_label: Label
 var hp_label: Label
 var armor_label: Label
 var ammo_label: Label
-var wave_label: Label
-var kill_label: Label
+var weapon_label: Label
 var timer_label: Label
 var feed_label: Label
+var center_label: Label
 var hit_marker: Label
 var damage_flash: ColorRect
+var scope_overlay: Control
 var minimap: Control
 var minimap_dots: Array = []
 var ip_edit: LineEdit
 var network_status: Label
+var menu_weapon_label: Label
 var end_title: Label
 var end_detail: Label
 
@@ -103,6 +110,27 @@ func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color, collide: bo
 	return body
 
 
+func _barrel(pos: Vector3, color: Color) -> void:
+	var body := StaticBody3D.new()
+	body.position = pos + Vector3(0, 0.55, 0)
+	var mesh_instance := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.42
+	mesh.bottom_radius = 0.42
+	mesh.height = 1.1
+	mesh.radial_segments = 12
+	mesh_instance.mesh = mesh
+	mesh_instance.material_override = _material(color, 0.7)
+	body.add_child(mesh_instance)
+	var collision := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = 0.42
+	shape.height = 1.1
+	collision.shape = shape
+	body.add_child(collision)
+	add_child(body)
+
+
 func _build_arena() -> void:
 	var ground := StaticBody3D.new()
 	ground.name = "Ground"
@@ -111,7 +139,7 @@ func _build_arena() -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(100, 100)
 	ground_mesh.mesh = plane
-	ground_mesh.material_override = _material(Color(0.23, 0.32, 0.20), 1.0)
+	ground_mesh.material_override = _material(Color(0.30, 0.33, 0.28), 1.0)
 	ground.add_child(ground_mesh)
 	var ground_collision := CollisionShape3D.new()
 	var ground_shape := BoxShape3D.new()
@@ -120,28 +148,63 @@ func _build_arena() -> void:
 	ground_collision.position.y = -0.1
 	ground.add_child(ground_collision)
 
-	# Petak jalan silang di tengah arena.
-	_box(self, Vector3(100, 0.04, 7), Vector3(0, 0.02, 0), Color(0.32, 0.32, 0.34), false)
-	_box(self, Vector3(7, 0.04, 100), Vector3(0, 0.02, 0), Color(0.32, 0.32, 0.34), false)
+	# Jalan silang + marka tengah.
+	_box(self, Vector3(100, 0.04, 8), Vector3(0, 0.02, 0), Color(0.26, 0.26, 0.28), false)
+	_box(self, Vector3(8, 0.04, 100), Vector3(0, 0.02, 0), Color(0.26, 0.26, 0.28), false)
+	_box(self, Vector3(10, 0.05, 10), Vector3(0, 0.03, 0), Color(0.75, 0.60, 0.18), false)
 
-	# Rumah-rumahan sederhana sebagai cover utama.
-	_build_house(Vector3(-18, 0, -16), Color(0.55, 0.42, 0.30))
-	_build_house(Vector3(19, 0, -20), Color(0.45, 0.48, 0.52))
+	# Zona spawn tim: biru selatan, merah utara.
+	_box(self, Vector3(34, 0.05, 10), Vector3(0, 0.03, 41), Color(0.12, 0.30, 0.70), false)
+	_box(self, Vector3(34, 0.05, 10), Vector3(0, 0.03, -41), Color(0.70, 0.14, 0.10), false)
+	_box(self, Vector3(34, 3.4, 0.5), Vector3(0, 1.7, 47), Color(0.15, 0.35, 0.80))
+	_box(self, Vector3(34, 3.4, 0.5), Vector3(0, 1.7, -47), Color(0.80, 0.18, 0.12))
+
+	# Bangunan tengah dua lantai sederhana: dinding, pintu, platform atas.
+	_build_center_building()
+	# Rumah cover di empat kuadran.
+	_build_house(Vector3(-20, 0, -18), Color(0.55, 0.42, 0.30))
+	_build_house(Vector3(20, 0, -18), Color(0.45, 0.48, 0.52))
 	_build_house(Vector3(-20, 0, 18), Color(0.50, 0.38, 0.34))
-	_build_house(Vector3(18, 0, 17), Color(0.42, 0.50, 0.40))
+	_build_house(Vector3(20, 0, 18), Color(0.42, 0.50, 0.40))
 
-	# Kotak dan dinding cover tersebar tetap (deterministik).
+	# Kontainer warna-warni (cover tinggi, bisa jadi posisi sniper rendah).
+	var containers := [
+		[Vector3(-13, 1.3, -6), Color(0.75, 0.35, 0.12)],
+		[Vector3(13, 1.3, 6), Color(0.12, 0.55, 0.60)],
+		[Vector3(-13, 1.3, 24), Color(0.20, 0.45, 0.75)],
+		[Vector3(13, 1.3, -24), Color(0.70, 0.20, 0.25)],
+		[Vector3(-30, 1.3, 0), Color(0.35, 0.55, 0.25)],
+		[Vector3(30, 1.3, 0), Color(0.65, 0.50, 0.15)],
+	]
+	for entry in containers:
+		_box(self, Vector3(6.0, 2.6, 2.6), entry[0], entry[1])
+
+	# Kotak cover + dinding rendah tersebar deterministik.
 	var covers := [
-		Vector3(-8, 1, -8), Vector3(8, 1, -10), Vector3(-10, 1, 6), Vector3(11, 1, 7),
-		Vector3(0, 1, -24), Vector3(-26, 1, -2), Vector3(26, 1, 2), Vector3(0, 1, 26),
-		Vector3(-14, 1, -28), Vector3(15, 1, 28), Vector3(-30, 1, 26), Vector3(30, 1, -28),
+		Vector3(-8, 1, -12), Vector3(8, 1, -12), Vector3(-8, 1, 12), Vector3(8, 1, 12),
+		Vector3(0, 1, -26), Vector3(0, 1, 26), Vector3(-26, 1, -26), Vector3(26, 1, 26),
+		Vector3(-26, 1, 26), Vector3(26, 1, -26), Vector3(-36, 1, -12), Vector3(36, 1, 12),
 	]
 	for i in covers.size():
 		var tall := i % 3 == 0
-		_box(self, Vector3(2.4, 3.2 if tall else 1.6, 2.4), Vector3(covers[i].x, (3.2 if tall else 1.6) / 2.0, covers[i].z), Color(0.36, 0.40, 0.34))
+		_box(self, Vector3(2.4, 3.0 if tall else 1.4, 2.4),
+			Vector3(covers[i].x, (3.0 if tall else 1.4) / 2.0, covers[i].z), Color(0.42, 0.40, 0.34))
+	for pos in [Vector3(-16, 0.55, -30), Vector3(16, 0.55, 30), Vector3(-16, 0.55, 30),
+			Vector3(16, 0.55, -30), Vector3(-38, 0.55, 18), Vector3(38, 0.55, -18)]:
+		_box(self, Vector3(7, 1.1, 0.5), pos, Color(0.48, 0.46, 0.42))
 
-	# Pohon: batang + tajuk bola.
-	for pos in [Vector3(-34, 0, -30), Vector3(34, 0, -34), Vector3(-36, 0, 30), Vector3(36, 0, 32), Vector3(-6, 0, 36), Vector3(7, 0, -37)]:
+	# Drum/barrel sebagai cover kecil.
+	for pos in [Vector3(-5, 0, -18), Vector3(5, 0, 18), Vector3(-24, 0, 8), Vector3(24, 0, -8),
+			Vector3(-34, 0, -34), Vector3(34, 0, 34)]:
+		_barrel(pos, Color(0.65, 0.30, 0.12))
+		_barrel(pos + Vector3(0.95, 0, 0.3), Color(0.20, 0.40, 0.65))
+
+	# Menara sniper di dua sisi dengan tangga kotak.
+	_build_tower(Vector3(-38, 0, 0))
+	_build_tower(Vector3(38, 0, 0))
+
+	# Pohon peneduh tepi arena.
+	for pos in [Vector3(-44, 0, -30), Vector3(44, 0, -34), Vector3(-44, 0, 30), Vector3(44, 0, 32)]:
 		_box(self, Vector3(0.5, 2.6, 0.5), pos + Vector3(0, 1.3, 0), Color(0.35, 0.24, 0.15))
 		var crown := MeshInstance3D.new()
 		var sphere := SphereMesh.new()
@@ -152,26 +215,8 @@ func _build_arena() -> void:
 		crown.material_override = _material(Color(0.16, 0.42, 0.20))
 		add_child(crown)
 
-	# Cincin zona aman (merah transparan, menyusut selama pertandingan).
-	zone_ring = MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.985
-	torus.outer_radius = 1.0
-	torus.rings = 64
-	torus.ring_segments = 6
-	zone_ring.mesh = torus
-	var zone_material := StandardMaterial3D.new()
-	zone_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	zone_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	zone_material.albedo_color = Color(1.0, 0.25, 0.15, 0.75)
-	zone_ring.material_override = zone_material
-	zone_ring.position.y = 0.35
-	zone_ring.scale = Vector3(zone_radius, 1.0, zone_radius)
-	add_child(zone_ring)
-
 
 func _build_house(origin: Vector3, wall_color: Color) -> void:
-	# Empat dinding dengan celah pintu di sisi selatan + atap datar.
 	_box(self, Vector3(8, 3.2, 0.4), origin + Vector3(0, 1.6, -3), wall_color)
 	_box(self, Vector3(0.4, 3.2, 6), origin + Vector3(-4, 1.6, 0), wall_color)
 	_box(self, Vector3(0.4, 3.2, 6), origin + Vector3(4, 1.6, 0), wall_color)
@@ -180,14 +225,54 @@ func _build_house(origin: Vector3, wall_color: Color) -> void:
 	_box(self, Vector3(8.8, 0.35, 6.8), origin + Vector3(0, 3.4, 0), Color(0.45, 0.22, 0.16))
 
 
+func _build_center_building() -> void:
+	var wall := Color(0.52, 0.50, 0.46)
+	# Dinding dengan pintu di empat sisi (celah tengah 2,4 m).
+	for side in [-1, 1]:
+		_box(self, Vector3(4.8, 3.4, 0.4), Vector3(-3.6, 1.7, side * 6), wall)
+		_box(self, Vector3(4.8, 3.4, 0.4), Vector3(3.6, 1.7, side * 6), wall)
+		_box(self, Vector3(0.4, 3.4, 4.8), Vector3(side * 6, 1.7, -3.6), wall)
+		_box(self, Vector3(0.4, 3.4, 4.8), Vector3(side * 6, 1.7, 3.6), wall)
+	# Platform atap + pagar rendah + tangga kotak dari dalam.
+	_box(self, Vector3(12.6, 0.35, 12.6), Vector3(0, 3.55, 0), Color(0.38, 0.36, 0.34))
+	_box(self, Vector3(12.6, 0.8, 0.3), Vector3(0, 4.1, -6.15), wall)
+	_box(self, Vector3(12.6, 0.8, 0.3), Vector3(0, 4.1, 6.15), wall)
+	for i in 5:
+		_box(self, Vector3(2.0, 0.35, 0.9), Vector3(-4.4, 0.35 + i * 0.68, 3.4 - i * 0.95), Color(0.45, 0.42, 0.38))
+	# Kotak di dalam sebagai cover.
+	_box(self, Vector3(2.2, 1.4, 2.2), Vector3(2.5, 0.7, -2.5), Color(0.55, 0.42, 0.25))
+	_box(self, Vector3(2.2, 1.4, 2.2), Vector3(-2.5, 0.7, 2.8), Color(0.55, 0.42, 0.25))
+
+
+func _build_tower(origin: Vector3) -> void:
+	var wood := Color(0.45, 0.33, 0.20)
+	for offset in [Vector3(-1.6, 0, -1.6), Vector3(1.6, 0, -1.6), Vector3(-1.6, 0, 1.6), Vector3(1.6, 0, 1.6)]:
+		_box(self, Vector3(0.35, 4.6, 0.35), origin + offset + Vector3(0, 2.3, 0), wood)
+	_box(self, Vector3(4.2, 0.3, 4.2), origin + Vector3(0, 4.7, 0), wood)
+	_box(self, Vector3(4.2, 0.9, 0.25), origin + Vector3(0, 5.3, -2.0), wood)
+	_box(self, Vector3(4.2, 0.9, 0.25), origin + Vector3(0, 5.3, 2.0), wood)
+	for i in 6:
+		_box(self, Vector3(1.8, 0.3, 0.8), origin + Vector3(0, 0.4 + i * 0.75, 3.6 - i * 0.62), wood)
+
+
 func _build_player() -> void:
 	player = CharacterBody3D.new()
 	player.set_script(PLAYER_SCRIPT)
-	player.position = Vector3(0, 0.1, 14)
+	player.position = Vector3(0, 0.1, 40)
 	add_child(player)
 	player.ammo_changed.connect(func(current: int, reserve: int) -> void:
 		if is_instance_valid(ammo_label):
-			ammo_label.text = "AMMO  %02d / %03d" % [current, reserve]
+			ammo_label.text = "%02d / %03d" % [current, reserve]
+	)
+	player.weapon_changed.connect(func(display: String) -> void:
+		if is_instance_valid(weapon_label):
+			weapon_label.text = display
+		if is_instance_valid(menu_weapon_label):
+			menu_weapon_label.text = "Senjata: %s" % display
+	)
+	player.scope_changed.connect(func(active_scope: bool) -> void:
+		if is_instance_valid(scope_overlay):
+			scope_overlay.visible = active_scope
 	)
 	player.vitals_changed.connect(func(hp: int, armor: int) -> void:
 		if is_instance_valid(hp_label):
@@ -215,7 +300,7 @@ func _build_player() -> void:
 func _build_training_target() -> void:
 	var target := StaticBody3D.new()
 	target.set_script(TARGET_SCRIPT)
-	target.position = Vector3(0.7, 0, 4)
+	target.position = Vector3(3.5, 0, 34)
 	add_child(target)
 
 
@@ -230,14 +315,19 @@ func _show_menu() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
-func start_solo() -> void:
-	lan_mode = false
+func start_tdm() -> void:
+	mode = Mode.TDM
+	_begin_match()
+
+
+func start_dm() -> void:
+	mode = Mode.DM
 	_begin_match()
 
 
 func start_host() -> void:
 	if network.host_game() == OK:
-		lan_mode = true
+		mode = Mode.LAN
 		_begin_match()
 
 
@@ -247,7 +337,7 @@ func start_join() -> void:
 		network_status.text = "Isi dulu alamat IP host (contoh 192.168.1.5)."
 		return
 	if network.join_game(ip) == OK:
-		lan_mode = true
+		mode = Mode.LAN
 		_begin_match()
 
 
@@ -257,85 +347,149 @@ func _begin_match() -> void:
 	end_layer.visible = false
 	pause_layer.visible = false
 	hud_layer.visible = true
-	player.set_active(true)
-	wave = 0
-	kills = 0
+	score_blue = 0
+	score_red = 0
+	player_kills = 0
+	player_deaths = 0
 	match_seconds = 0.0
-	zone_radius = ZONE_START_RADIUS
-	_update_zone_ring()
-	_spawn_pickup("health", Vector3(-4, 0, 10))
-	_spawn_pickup("armor", Vector3(4, 0, 10))
-	_spawn_pickup("ammo", Vector3(0, 0, -6))
-	if lan_mode:
-		_feed("Mode LAN: jelajahi arena bersama teman. Bot gelombang nonaktif.")
-		status_label.text = "MODE LAN — BERSAMA TEMAN"
+	respawn_countdown = 0.0
+	feed_lines.clear()
+	player.team = 2 if mode == Mode.DM else 0
+	player.respawn(Vector3(0, 0.1, 40), 0.0)
+	player.set_active(true)
+	_spawn_pickup("health", Vector3(-4, 0, 32))
+	_spawn_pickup("armor", Vector3(4, 0, 32))
+	_spawn_pickup("ammo", Vector3(0, 0, 0))
+	_spawn_pickup("health", Vector3(0, 0, -32))
+	_spawn_pickup("ammo", Vector3(-20, 0, 0))
+	_spawn_pickup("armor", Vector3(20, 0, 0))
+
+	var names := BOT_NAMES.duplicate()
+	names.shuffle()
+	if mode == Mode.TDM:
+		status_label.text = "TEAM DEATH MATCH — pertama %d kill" % TDM_TARGET
+		for i in 4:
+			_spawn_bot(names[i], 0, BLUE_SPAWNS[i + 1])
+		for i in 5:
+			_spawn_bot(names[4 + i], 1, RED_SPAWNS[i])
+		_feed("Tim Biru vs Tim Merah. Skor pertama %d menang!" % TDM_TARGET)
+	elif mode == Mode.DM:
+		status_label.text = "DEATH MATCH — pertama %d kill" % DM_TARGET
+		var spots := [Vector3(-30, 0.1, -30), Vector3(30, 0.1, -30), Vector3(-30, 0.1, 30),
+			Vector3(30, 0.1, 30), Vector3(0, 0.1, -34), Vector3(-34, 0.1, 0), Vector3(34, 0.1, 0)]
+		for i in spots.size():
+			_spawn_bot(names[i], 2, spots[i])
+		_feed("Semua melawan semua. Skor pertama %d menang!" % DM_TARGET)
 	else:
-		_next_wave()
+		status_label.text = "MODE LAN — BERSAMA TEMAN"
+		_feed("Mode LAN: jelajahi arena bersama teman satu Wi-Fi.")
+	_update_score_label()
 
 
-func _next_wave() -> void:
-	wave += 1
-	if wave > MAX_WAVE:
-		_win_match()
-		return
-	var count := mini(2 + wave, 8)
-	status_label.text = "GELOMBANG %d / %d" % [wave, MAX_WAVE]
-	_feed("Gelombang %d datang: %d musuh!" % [wave, count])
-	for i in count:
-		var angle := TAU * float(i) / float(count) + randf_range(-0.3, 0.3)
-		var dist := randf_range(26.0, 38.0)
-		var pos := Vector3(sin(angle) * dist, 0.1, cos(angle) * dist)
-		_spawn_bot(pos)
-	_update_wave_label()
-
-
-func _spawn_bot(pos: Vector3) -> void:
+func _spawn_bot(bot_name: String, bot_team: int, pos: Vector3) -> void:
 	var bot := CharacterBody3D.new()
 	bot.set_script(BOT_SCRIPT)
 	bot.position = pos
 	add_child(bot)
-	var bot_name: String = BOT_NAMES[randi() % BOT_NAMES.size()]
-	bot.setup(
-		bot_name,
-		80 + wave * 20,
-		3.3 + wave * 0.25,
-		8 + wave * 2,
-		4 + wave,
-		maxf(0.65, 1.25 - wave * 0.1),
-		minf(0.72, 0.38 + wave * 0.06)
-	)
+	bot.setup(bot_name, bot_team, 100, randf_range(3.6, 4.3), 12,
+		randi_range(6, 9), randf_range(0.85, 1.15), randf_range(0.40, 0.55))
 	bot.set_player(player)
-	bot.set_zone(Vector3.ZERO, zone_radius)
 	bot.enemy_defeated.connect(_on_bot_defeated)
 	bots.append(bot)
 
 
+func _team_spawn(bot_team: int) -> Vector3:
+	if mode == Mode.DM:
+		var spots := [Vector3(-30, 0.1, -30), Vector3(30, 0.1, -30), Vector3(-30, 0.1, 30),
+			Vector3(30, 0.1, 30), Vector3(0, 0.1, -34), Vector3(0, 0.1, 34)]
+		return spots[randi() % spots.size()]
+	var list: Array = BLUE_SPAWNS if bot_team == 0 else RED_SPAWNS
+	return list[randi() % list.size()]
+
+
 func _on_bot_defeated(bot: CharacterBody3D) -> void:
-	kills += 1
-	kill_label.text = "KILLS  %d" % kills
-	_feed("%s tereliminasi! (%d kill)" % [bot.bot_name, kills])
-	bots.erase(bot)
-	# Loot jatuh dari musuh yang kalah.
+	var killer: String = bot.last_attacker if bot.last_attacker != "" else "Arena"
+	_feed("%s ▸ %s" % [killer, bot.bot_name])
+	if killer == player.display_name:
+		player_kills += 1
+	if mode == Mode.TDM:
+		if bot.team == 1:
+			score_blue += 1
+		elif bot.team == 0:
+			score_red += 1
+	elif mode == Mode.DM and killer == player.display_name:
+		score_blue += 1
+	_update_score_label()
+	# Loot jatuh dari yang kalah.
 	var kinds := ["health", "armor", "ammo"]
 	_spawn_pickup(kinds[randi() % kinds.size()], bot.global_position)
-	var corpse_timer := get_tree().create_timer(2.5)
-	corpse_timer.timeout.connect(func() -> void:
-		if is_instance_valid(bot):
-			bot.queue_free()
+	if _check_match_end():
+		return
+	var timer := get_tree().create_timer(RESPAWN_SECONDS)
+	timer.timeout.connect(func() -> void:
+		if state == State.PLAYING and is_instance_valid(bot):
+			bot.revive(_team_spawn(bot.team))
 	)
-	_update_wave_label()
-	if state == State.PLAYING and not lan_mode and bots.is_empty():
-		if wave >= MAX_WAVE:
-			_win_match()
-		else:
-			_feed("Gelombang bersih! Bonus HP + amunisi.")
-			player.heal(30)
-			player.add_ammo(60)
-			var timer := get_tree().create_timer(3.0)
-			timer.timeout.connect(func() -> void:
-				if state == State.PLAYING:
-					_next_wave()
-			)
+
+
+func _on_player_defeated() -> void:
+	if state != State.PLAYING:
+		return
+	player_deaths += 1
+	var killer: String = player.last_attacker if player.last_attacker != "" else "Arena"
+	_feed("%s ▸ %s (kamu)" % [killer, player.display_name])
+	if mode == Mode.TDM:
+		score_red += 1
+	_update_score_label()
+	if _check_match_end():
+		return
+	respawn_countdown = RESPAWN_SECONDS
+	center_label.text = "KAMU TERELIMINASI\nHidup lagi dalam %d..." % int(ceil(respawn_countdown))
+	center_label.visible = true
+
+
+func _check_match_end() -> bool:
+	if mode == Mode.LAN or state != State.PLAYING:
+		return false
+	var target := TDM_TARGET if mode == Mode.TDM else DM_TARGET
+	if score_blue >= target or score_red >= target:
+		_end_match(score_blue > score_red)
+		return true
+	return false
+
+
+func _end_match(player_won: bool) -> void:
+	if state == State.ENDED:
+		return
+	state = State.ENDED
+	player.set_active(false)
+	center_label.visible = false
+	if mode == Mode.TDM:
+		end_title.text = "🏆 TIM BIRU MENANG!" if player_won else "TIM MERAH MENANG"
+	else:
+		end_title.text = "🏆 KAMU JUARA!" if player_won else "PERTANDINGAN SELESAI"
+	end_title.add_theme_color_override("font_color",
+		Color(0.45, 0.80, 1.0) if player_won else Color(1.0, 0.45, 0.35))
+	end_detail.text = "Skor  Biru %d — %d Merah\nKill kamu: %d   Mati: %d   Waktu: %s" % [
+		score_blue, score_red, player_kills, player_deaths, _format_time(match_seconds)]
+	end_layer.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _format_time(seconds: float) -> String:
+	var total := int(seconds)
+	return "%d:%02d" % [total / 60, total % 60]
+
+
+func _update_score_label() -> void:
+	if not is_instance_valid(score_label):
+		return
+	if mode == Mode.TDM:
+		score_label.text = "🔵 BIRU %d  —  %d MERAH 🔴" % [score_blue, score_red]
+	elif mode == Mode.DM:
+		score_label.text = "SKOR KAMU %d / %d   KILL %d" % [score_blue, DM_TARGET, player_kills]
+	else:
+		score_label.text = "LAN — satu Wi-Fi"
 
 
 func _spawn_pickup(kind: String, pos: Vector3) -> void:
@@ -351,74 +505,33 @@ func _spawn_pickup(kind: String, pos: Vector3) -> void:
 	)
 
 
-func _on_player_defeated() -> void:
-	if state == State.ENDED:
-		return
-	state = State.ENDED
-	player.set_active(false)
-	end_title.text = "KAMU TERELIMINASI"
-	end_title.add_theme_color_override("font_color", Color(1.0, 0.3, 0.25))
-	end_detail.text = "Bertahan sampai gelombang %d\nKill: %d   Waktu: %s" % [maxi(wave, 1), kills, _format_time(match_seconds)]
-	end_layer.visible = true
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-
-
-func _win_match() -> void:
-	if state == State.ENDED:
-		return
-	state = State.ENDED
-	player.set_active(false)
-	end_title.text = "🏆 BOOYAH! KAMU JUARA"
-	end_title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
-	end_detail.text = "Semua %d gelombang dibersihkan!\nKill: %d   Waktu: %s   HP tersisa: %d" % [MAX_WAVE, kills, _format_time(match_seconds), player.health]
-	end_layer.visible = true
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-
-
-func _format_time(seconds: float) -> String:
-	var total := int(seconds)
-	return "%d:%02d" % [total / 60, total % 60]
-
-
-func _update_wave_label() -> void:
-	if is_instance_valid(wave_label):
-		wave_label.text = "GELOMBANG %d/%d   MUSUH %d" % [maxi(wave, 1), MAX_WAVE, bots.size()]
-
-
-func _update_zone_ring() -> void:
-	if is_instance_valid(zone_ring):
-		zone_ring.scale = Vector3(zone_radius, 1.0, zone_radius)
-	for bot in bots:
-		if is_instance_valid(bot):
-			bot.set_zone(Vector3.ZERO, zone_radius)
-
-
 func _process(delta: float) -> void:
 	if state != State.PLAYING:
 		return
 	match_seconds += delta
 	if is_instance_valid(timer_label):
-		timer_label.text = _format_time(match_seconds)
+		var left := MATCH_SECONDS - match_seconds
+		timer_label.text = _format_time(maxf(left, 0.0)) if mode != Mode.LAN else _format_time(match_seconds)
+	if mode != Mode.LAN and match_seconds >= MATCH_SECONDS:
+		_end_match(score_blue > score_red)
+		return
 
-	# Zona menyusut perlahan; di luar zona HP berkurang.
-	if not lan_mode and zone_radius > ZONE_END_RADIUS:
-		zone_radius = maxf(ZONE_END_RADIUS, zone_radius - (ZONE_START_RADIUS - ZONE_END_RADIUS) / ZONE_SHRINK_SECONDS * delta)
-		_update_zone_ring()
-	zone_tick += delta
-	if zone_tick >= 1.0:
-		zone_tick = 0.0
-		var player_dist := Vector2(player.global_position.x, player.global_position.z).length()
-		if player_dist > zone_radius and not player.defeated:
-			player.take_damage(ZONE_DAMAGE_PER_SECOND)
-			_feed("Di luar zona! Masuk ke lingkaran aman!")
+	if respawn_countdown > 0.0:
+		respawn_countdown -= delta
+		if respawn_countdown <= 0.0:
+			center_label.visible = false
+			player.respawn(_team_spawn(0), 0.0)
+			player.set_active(true)
+			_feed("Kamu hidup lagi. Balas dendam!")
+		else:
+			center_label.text = "KAMU TERELIMINASI\nHidup lagi dalam %d..." % int(ceil(respawn_countdown))
 
-	# Loot berkala supaya arena tidak kosong.
 	pickup_timer -= delta
 	if pickup_timer <= 0.0:
-		pickup_timer = 18.0
-		if pickups.size() < 6:
+		pickup_timer = 16.0
+		if pickups.size() < 8:
 			var kinds := ["health", "armor", "ammo"]
-			_spawn_pickup(kinds[randi() % kinds.size()], Vector3(randf_range(-30, 30), 0, randf_range(-30, 30)))
+			_spawn_pickup(kinds[randi() % kinds.size()], Vector3(randf_range(-32, 32), 0, randf_range(-32, 32)))
 
 	_update_minimap()
 
@@ -453,11 +566,11 @@ func _restart() -> void:
 func _feed(text: String) -> void:
 	if not is_instance_valid(feed_label):
 		return
-	feed_label.text = text
+	feed_lines.append(text)
+	while feed_lines.size() > 4:
+		feed_lines.pop_front()
+	feed_label.text = "\n".join(feed_lines)
 	feed_label.modulate.a = 1.0
-	var tween := create_tween()
-	tween.tween_interval(2.6)
-	tween.tween_property(feed_label, "modulate:a", 0.0, 0.8)
 
 
 func _show_hit_marker(symbol: String, color: Color) -> void:
@@ -535,32 +648,42 @@ func _build_menu() -> void:
 
 	var title := _label(menu_layer, "STRONKLINE", Vector2.ZERO, 64, Color(0.45, 0.95, 0.85))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_centered(title, Vector2(-320, -250), Vector2(640, 80))
-	var subtitle := _label(menu_layer, "Battle Royale Arena — Solo vs Bot & LAN bersama teman", Vector2.ZERO, 20, Color(1.0, 0.80, 0.45))
+	_centered(title, Vector2(-320, -292), Vector2(640, 80))
+	var subtitle := _label(menu_layer, "FPS Arena — Team Death Match • Death Match • LAN", Vector2.ZERO, 20, Color(1.0, 0.80, 0.45))
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_centered(subtitle, Vector2(-320, -168), Vector2(640, 32))
+	_centered(subtitle, Vector2(-340, -210), Vector2(680, 32))
 
-	var solo := _button(menu_layer, "▶  MAIN SOLO (5 GELOMBANG BOT)", Rect2(), start_solo, 24)
-	_centered(solo, Vector2(-210, -110), Vector2(420, 62))
-	var host := _button(menu_layer, "📡  HOST LAN (WI-FI SAMA)", Rect2(), start_host, 22)
-	_centered(host, Vector2(-210, -36), Vector2(420, 56))
+	var tdm := _button(menu_layer, "🔵🔴  TEAM DEATH MATCH 5v5", Rect2(), start_tdm, 24)
+	_centered(tdm, Vector2(-230, -162), Vector2(460, 60))
+	var dm := _button(menu_layer, "💀  DEATH MATCH (SEMUA vs SEMUA)", Rect2(), start_dm, 22)
+	_centered(dm, Vector2(-230, -92), Vector2(460, 56))
 
+	menu_weapon_label = _label(menu_layer, "Senjata: %s" % player.weapon_display(), Vector2.ZERO, 19, Color(0.92, 0.95, 0.90))
+	menu_weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_centered(menu_weapon_label, Vector2(-300, -24), Vector2(600, 30))
+	var weapon_btn := _button(menu_layer, "🔫 GANTI SENJATA", Rect2(), player.cycle_weapon, 19)
+	_centered(weapon_btn, Vector2(-230, 10), Vector2(222, 50))
+	var skin_btn := _button(menu_layer, "🎨 GANTI SKIN", Rect2(), player.cycle_skin, 19)
+	_centered(skin_btn, Vector2(8, 10), Vector2(222, 50))
+
+	var host := _button(menu_layer, "📡 HOST LAN", Rect2(), start_host, 20)
+	_centered(host, Vector2(-230, 72), Vector2(222, 52))
 	ip_edit = LineEdit.new()
-	ip_edit.placeholder_text = "IP host, contoh 192.168.1.5"
-	ip_edit.add_theme_font_size_override("font_size", 20)
+	ip_edit.placeholder_text = "IP host"
+	ip_edit.add_theme_font_size_override("font_size", 19)
 	menu_layer.add_child(ip_edit)
-	_centered(ip_edit, Vector2(-210, 32), Vector2(270, 52))
-	var join := _button(menu_layer, "GABUNG", Rect2(), start_join, 20)
-	_centered(join, Vector2(72, 32), Vector2(138, 52))
+	_centered(ip_edit, Vector2(8, 72), Vector2(130, 52))
+	var join := _button(menu_layer, "GABUNG", Rect2(), start_join, 18)
+	_centered(join, Vector2(146, 72), Vector2(84, 52))
 
-	network_status = _label(menu_layer, "Mode LAN: satu HP jadi Host, teman Gabung dengan IP host di Wi-Fi yang sama.", Vector2.ZERO, 16, Color(0.85, 0.90, 0.88))
+	network_status = _label(menu_layer, "LAN: satu HP jadi Host, teman Gabung dengan IP host di Wi-Fi yang sama.", Vector2.ZERO, 15, Color(0.85, 0.90, 0.88))
 	network_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	network_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_centered(network_status, Vector2(-320, 96), Vector2(640, 48))
+	_centered(network_status, Vector2(-320, 132), Vector2(640, 28))
 
-	var help := _label(menu_layer, "Sentuh: tombol arah + geser layar kanan untuk kamera, FIRE untuk menembak.\nDesktop: WASD gerak, mouse kamera (klik dulu), klik tahan menembak, Shift lari, R reload, Esc jeda.\nBertahan di dalam zona, ambil loot, bersihkan 5 gelombang untuk juara!", Vector2.ZERO, 16, Color(0.75, 0.82, 0.80))
+	var help := _label(menu_layer, "Sentuh: tombol arah + geser layar kanan kamera, TEMBAK, BIDIK, GANTI senjata/skin.\nDesktop: WASD, mouse kamera (klik), klik kiri tembak, klik kanan bidik, 1-4/Q senjata, C skin, Shift lari, R reload, Esc jeda.\nHeadshot 2×. Sniper SR-88 Elang: bidik untuk teropong. Mati? Hidup lagi 3 detik.", Vector2.ZERO, 15, Color(0.75, 0.82, 0.80))
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_centered(help, Vector2(-360, 156), Vector2(720, 84))
+	_centered(help, Vector2(-380, 168), Vector2(760, 76))
 
 
 func _build_pause() -> void:
@@ -616,21 +739,43 @@ func _build_hud() -> void:
 	damage_flash.visible = false
 	hud_layer.add_child(damage_flash)
 
-	_label(hud_layer, "STRONKLINE", Vector2(22, 14), 26, Color(0.65, 0.95, 0.85))
-	status_label = _label(hud_layer, "SIAP", Vector2(22, 48), 16, Color(1.0, 0.85, 0.5))
-	hp_label = _label(hud_layer, "HP  100", Vector2(22, 78), 22, Color(0.4, 0.95, 0.5))
-	armor_label = _label(hud_layer, "ARMOR  100", Vector2(22, 108), 19, Color(0.45, 0.78, 1.0))
-	kill_label = _label(hud_layer, "KILLS  0", Vector2(22, 136), 20, Color(1.0, 0.68, 0.3))
-	wave_label = _label(hud_layer, "", Vector2(22, 164), 17, Color(0.92, 0.94, 0.90))
-	timer_label = _label(hud_layer, "0:00", Vector2(22, 190), 17, Color(0.85, 0.88, 0.86))
+	_label(hud_layer, "STRONKLINE FPS", Vector2(22, 14), 24, Color(0.65, 0.95, 0.85))
+	status_label = _label(hud_layer, "SIAP", Vector2(22, 46), 15, Color(1.0, 0.85, 0.5))
+	hp_label = _label(hud_layer, "HP  100", Vector2(22, 74), 24, Color(0.4, 0.95, 0.5))
+	armor_label = _label(hud_layer, "ARMOR  100", Vector2(22, 106), 19, Color(0.45, 0.78, 1.0))
 
-	ammo_label = _label(hud_layer, "AMMO  30 / 120", Vector2.ZERO, 24, Color(1.0, 0.85, 0.45))
+	score_label = _label(hud_layer, "", Vector2.ZERO, 26, Color.WHITE)
+	score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	score_label.anchor_left = 0.5
+	score_label.anchor_right = 0.5
+	score_label.offset_left = -300
+	score_label.offset_right = 300
+	score_label.offset_top = 12
+	score_label.offset_bottom = 48
+	timer_label = _label(hud_layer, "5:00", Vector2.ZERO, 20, Color(0.92, 0.94, 0.90))
+	timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	timer_label.anchor_left = 0.5
+	timer_label.anchor_right = 0.5
+	timer_label.offset_left = -80
+	timer_label.offset_right = 80
+	timer_label.offset_top = 48
+	timer_label.offset_bottom = 78
+
+	weapon_label = _label(hud_layer, player.weapon_display(), Vector2.ZERO, 20, Color(0.92, 0.95, 0.90))
+	weapon_label.anchor_left = 1.0
+	weapon_label.anchor_right = 1.0
+	weapon_label.offset_left = -380
+	weapon_label.offset_right = -22
+	weapon_label.offset_top = 14
+	weapon_label.offset_bottom = 44
+	weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ammo_label = _label(hud_layer, "30 / 180", Vector2.ZERO, 34, Color(1.0, 0.85, 0.45))
 	ammo_label.anchor_left = 1.0
 	ammo_label.anchor_right = 1.0
 	ammo_label.offset_left = -280
 	ammo_label.offset_right = -22
-	ammo_label.offset_top = 18
-	ammo_label.offset_bottom = 54
+	ammo_label.offset_top = 44
+	ammo_label.offset_bottom = 88
 	ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	var pause_button := _button(hud_layer, "⏸", Rect2(), func() -> void:
@@ -641,20 +786,17 @@ func _build_hud() -> void:
 	pause_button.anchor_right = 1.0
 	pause_button.offset_left = -78
 	pause_button.offset_right = -22
-	pause_button.offset_top = 62
-	pause_button.offset_bottom = 112
+	pause_button.offset_top = 92
+	pause_button.offset_bottom = 142
 
-	feed_label = _label(hud_layer, "", Vector2.ZERO, 21, Color(1.0, 0.92, 0.65))
-	feed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	feed_label.anchor_left = 0.5
-	feed_label.anchor_right = 0.5
-	feed_label.offset_left = -380
-	feed_label.offset_right = 380
-	feed_label.offset_top = 84
-	feed_label.offset_bottom = 118
-	feed_label.modulate.a = 0.0
+	feed_label = _label(hud_layer, "", Vector2(22, 140), 17, Color(1.0, 0.92, 0.65))
 
-	var crosshair := _label(hud_layer, "+", Vector2.ZERO, 32, Color(0.92, 0.97, 0.88))
+	center_label = _label(hud_layer, "", Vector2.ZERO, 34, Color(1.0, 0.45, 0.35))
+	center_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_centered(center_label, Vector2(-320, -90), Vector2(640, 100))
+	center_label.visible = false
+
+	var crosshair := _label(hud_layer, "+", Vector2.ZERO, 30, Color(0.92, 0.97, 0.88))
 	crosshair.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	crosshair.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_centered(crosshair, Vector2(-16, -22), Vector2(32, 44))
@@ -664,14 +806,34 @@ func _build_hud() -> void:
 	_centered(hit_marker, Vector2(-18, -24), Vector2(36, 48))
 	hit_marker.visible = false
 
-	# Minimap kanan-atas di bawah tombol jeda: panel + titik pemain/bot/loot.
+	# Overlay teropong sniper: lingkaran gelap + garis bidik.
+	scope_overlay = Control.new()
+	scope_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scope_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scope_overlay.visible = false
+	hud_layer.add_child(scope_overlay)
+	for rect in [Rect2(0, 0, 0.32, 1), Rect2(0.68, 0, 0.32, 1)]:
+		var side := ColorRect.new()
+		side.color = Color(0, 0, 0, 0.92)
+		side.anchor_left = rect.position.x
+		side.anchor_right = rect.position.x + rect.size.x
+		side.anchor_top = 0.0
+		side.anchor_bottom = 1.0
+		side.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		scope_overlay.add_child(side)
+	var scope_cross := _label(scope_overlay, "＋", Vector2.ZERO, 44, Color(0.1, 0.1, 0.1))
+	scope_cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	scope_cross.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_centered(scope_cross, Vector2(-30, -34), Vector2(60, 68))
+
+	# Minimap kanan di bawah tombol jeda.
 	minimap = Control.new()
 	minimap.anchor_left = 1.0
 	minimap.anchor_right = 1.0
 	minimap.offset_left = -172
 	minimap.offset_right = -22
-	minimap.offset_top = 122
-	minimap.offset_bottom = 272
+	minimap.offset_top = 152
+	minimap.offset_bottom = 302
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(minimap)
 	var panel := ColorRect.new()
@@ -694,7 +856,10 @@ func _update_minimap() -> void:
 	_add_minimap_dot(player.global_position, Color(0.3, 1.0, 0.9), 9.0, size)
 	for bot in bots:
 		if is_instance_valid(bot) and not bot.defeated:
-			_add_minimap_dot(bot.global_position, Color(1.0, 0.3, 0.25), 7.0, size)
+			var color := Color(0.35, 0.65, 1.0) if bot.team == 0 else Color(1.0, 0.3, 0.25)
+			if mode == Mode.DM:
+				color = Color(1.0, 0.3, 0.25)
+			_add_minimap_dot(bot.global_position, color, 7.0, size)
 	for pickup in pickups:
 		if is_instance_valid(pickup):
 			_add_minimap_dot(pickup.global_position, Color(1.0, 0.85, 0.3), 5.0, size)
@@ -717,12 +882,10 @@ func _build_mobile_controls() -> void:
 	layer.name = "MobileControls"
 	layer.layer = 1
 	add_child(layer)
-	# Tombol arah kiri-bawah.
 	_touch_button(layer, "↑", Vector2(92, -178), Vector2(72, 72), Vector2(0, -1))
 	_touch_button(layer, "↓", Vector2(92, -34), Vector2(72, 72), Vector2(0, 1))
 	_touch_button(layer, "←", Vector2(18, -106), Vector2(72, 72), Vector2(-1, 0))
 	_touch_button(layer, "→", Vector2(166, -106), Vector2(72, 72), Vector2(1, 0))
-	# Aksi kanan-bawah.
 	_action_button(layer, "LOMPAT", Vector2(-232, -112), Vector2(98, 66), player.request_jump)
 	_hold_button(layer, "LARI", Vector2(-118, -196), Vector2(88, 60), player.set_running)
 	var aim := _action_button(layer, "BIDIK", Vector2(-232, -196), Vector2(98, 66), Callable())
@@ -730,6 +893,8 @@ func _build_mobile_controls() -> void:
 	aim.toggled.connect(player.set_aim)
 	_hold_button(layer, "TEMBAK", Vector2(-118, -112), Vector2(98, 66), player.set_fire_held)
 	_action_button(layer, "RELOAD", Vector2(-232, -278), Vector2(98, 60), player.reload_weapon)
+	_action_button(layer, "SENJATA", Vector2(-118, -278), Vector2(98, 60), player.cycle_weapon)
+	_action_button(layer, "SKIN", Vector2(-118, -352), Vector2(98, 56), player.cycle_skin)
 
 
 func _touch_button(layer: CanvasLayer, text: String, offset: Vector2, size: Vector2, direction: Vector2) -> void:
@@ -763,7 +928,7 @@ func _bottom_right(button: Button, offset: Vector2, size: Vector2) -> void:
 func _action_button(layer: CanvasLayer, text: String, offset: Vector2, size: Vector2, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.add_theme_font_size_override("font_size", 19)
+	button.add_theme_font_size_override("font_size", 18)
 	_bottom_right(button, offset, size)
 	layer.add_child(button)
 	if action.is_valid():
